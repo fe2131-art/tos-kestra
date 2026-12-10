@@ -1,0 +1,145 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official Kestra image (kestra/kestra on
+    # Docker Hub, the upstream project's own
+    # image named in its Docker installation
+    # docs), slim variant version-pinned to the
+    # v2.0.15-slim tag for amd64 and arm64
+    # (verified from the registry index), not
+    # latest. The full image bundles all plugins
+    # and is several GB, so the slim variant is
+    # used: it ships core tasks only and a
+    # plugin is downloaded from Maven Central
+    # the first time a flow needs it (plugin
+    # auto-install, on by default for
+    # "server local"), so first use of a plugin
+    # needs internet access. Kestra is a
+    # workflow orchestration app: YAML-defined
+    # flows, scheduling and execution monitoring
+    # with a web UI, in one container; no
+    # external database is needed ("server
+    # local" uses an embedded H2 database and
+    # local file storage, verified live).
+    # Upstream positions the embedded-H2 setup
+    # for evaluation and local development, not
+    # production (disclosed in the .lang).
+    image: kestra/kestra:v2.0.15-slim
+    container_name: __APP_ID__
+    restart: unless-stopped
+    volumes:
+      # The TOS data folder holds everything:
+      # admin-password.txt and
+      # encryption-key.txt (the generated
+      # secrets, see below) at its root, db/
+      # (the embedded H2 database, mounted at
+      # the image's /app/data), storage/ (flow
+      # file storage, /app/storage) and
+      # plugins/ (plugins downloaded on first
+      # use, /app/plugins). An empty folder is
+      # safe: the entrypoint wrapper creates
+      # the subfolders and secret files, then
+      # first start serves the sign-in page
+      # (verified live). Keep the folder
+      # private: it holds all flows, executions
+      # and both secrets. The image's own user
+      # is kestra (uid/gid 1000), matching the
+      # NAS admin user, so no user override is
+      # needed.
+      - /Volume1/DockerAppData/__APP_ID__/data:/kestra-data
+      - /Volume1/DockerAppData/__APP_ID__/data/db:/app/data
+      - /Volume1/DockerAppData/__APP_ID__/data/storage:/app/storage
+      - /Volume1/DockerAppData/__APP_ID__/data/plugins:/app/plugins
+    # Web interface only (8080 inside the
+    # container, Kestra's own port). No Docker
+    # socket is mounted (the upstream Docker
+    # example mounts one), so the Docker task
+    # runner is unavailable; flows run inside
+    # this container with the Process task
+    # runner and can execute arbitrary code, so
+    # only trusted users should get access
+    # (see the .lang, disclosed in all 26
+    # languages).
+    ports:
+      - "18211:8080"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+    # No credential is packaged. On a fresh
+    # install with no basic-auth credentials
+    # configured, Kestra's Setup page is
+    # publicly reachable and the first visitor
+    # can set credentials and lock out the
+    # administrator (upstream security docs),
+    # so this wrapper generates a random admin
+    # password on first start, saves it as
+    # admin-password.txt in the TOS data folder
+    # (mode 600) and configures basic-auth for
+    # the fixed username admin@nas.local (the
+    # username must be a valid email address;
+    # the password meets the upstream minimum
+    # of 8+ characters with an uppercase letter
+    # and a number). It also generates the
+    # encryption secret key Kestra needs for
+    # SECRET inputs/outputs, saved as
+    # encryption-key.txt (mode 600). On later
+    # starts both files are reused. Read
+    # admin-password.txt to sign in and keep
+    # the folder private (see the .lang).
+    # Credentials and flow data are handled
+    # over plain HTTP, so use it only on a
+    # trusted LAN and never expose it to the
+    # internet (see the .lang). The wrapper
+    # then execs the image's own entrypoint
+    # with "server local" (embedded H2 +
+    # local storage). KESTRA_SERVER_PORT only
+    # exists so the boot check can run the
+    # packaged wrapper on a free host port; it
+    # defaults to Kestra's own 8080.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /kestra-data/db /kestra-data/storage /kestra-data/plugins
+        if [ ! -s /kestra-data/admin-password.txt ]; then
+          printf 'Aa1%s' "$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /kestra-data/admin-password.txt
+          chmod 600 /kestra-data/admin-password.txt
+        fi
+        if [ ! -s /kestra-data/encryption-key.txt ]; then
+          head -c 32 /dev/urandom | base64 | tr -d '\n' > /kestra-data/encryption-key.txt
+          chmod 600 /kestra-data/encryption-key.txt
+        fi
+        KESTRA_CONFIGURATION="micronaut:
+          server:
+            port: ${KESTRA_SERVER_PORT:-8080}
+        kestra:
+          server:
+            basic-auth:
+              enabled: true
+              username: admin@nas.local
+              password: \"$(cat /kestra-data/admin-password.txt)\"
+          encryption:
+            secret-key: \"$(cat /kestra-data/encryption-key.txt)\""
+        export KESTRA_CONFIGURATION
+        exec docker-entrypoint.sh server local
+    healthcheck:
+      # HTTP probe of / with curl (present in
+      # the image), following the redirect to
+      # the web UI at /ui/ which answers 200
+      # once the server is up. Proxy variables
+      # are unset first so the probe always
+      # goes directly to loopback. Verified
+      # live: exit 0 against the running
+      # server, exit 7 against a wrong port
+      # (connection refused).
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; curl -fsSL -o /dev/null http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+x-app-meta:
+  web:
+    port: 18211
+    protocol: http
