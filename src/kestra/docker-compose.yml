@@ -28,25 +28,28 @@ services:
     image: kestra/kestra:v2.0.15-slim
     container_name: __APP_ID__
     restart: unless-stopped
+    # V1 fix 2026-12-14: the image's own user is
+    # kestra (uid/gid 1000, config.User "kestra",
+    # verified from the registry config blob); made
+    # explicit here (was implicit before). The TOS
+    # installer chowns the data folders to this user.
+    user: "kestra"
+    # The TOS data folder holds everything:
+    # admin-password.txt and
+    # encryption-key.txt (the generated
+    # secrets, see below) at its root, db/
+    # (the embedded H2 database, mounted at
+    # the image's /app/data), storage/ (flow
+    # file storage, /app/storage) and
+    # plugins/ (plugins downloaded on first
+    # use, /app/plugins). An empty folder is
+    # safe: the entrypoint wrapper creates
+    # the subfolders and secret files, then
+    # first start serves the sign-in page
+    # (verified live). Keep the folder
+    # private: it holds all flows, executions
+    # and both secrets.
     volumes:
-      # The TOS data folder holds everything:
-      # admin-password.txt and
-      # encryption-key.txt (the generated
-      # secrets, see below) at its root, db/
-      # (the embedded H2 database, mounted at
-      # the image's /app/data), storage/ (flow
-      # file storage, /app/storage) and
-      # plugins/ (plugins downloaded on first
-      # use, /app/plugins). An empty folder is
-      # safe: the entrypoint wrapper creates
-      # the subfolders and secret files, then
-      # first start serves the sign-in page
-      # (verified live). Keep the folder
-      # private: it holds all flows, executions
-      # and both secrets. The image's own user
-      # is kestra (uid/gid 1000), matching the
-      # NAS admin user, so no user override is
-      # needed.
       - /Volume1/DockerAppData/__APP_ID__/data:/kestra-data
       - /Volume1/DockerAppData/__APP_ID__/data/db:/app/data
       - /Volume1/DockerAppData/__APP_ID__/data/storage:/app/storage
@@ -95,7 +98,12 @@ services:
     # local storage). KESTRA_SERVER_PORT only
     # exists so the boot check can run the
     # packaged wrapper on a free host port; it
-    # defaults to Kestra's own 8080.
+    # defaults to Kestra's own 8080. Anonymous
+    # usage reporting (server and UI) is disabled
+    # in KESTRA_CONFIGURATION below
+    # (kestra.anonymous-usage-report.enabled=false
+    # and kestra.ui-anonymous-usage-report.enabled=false),
+    # so the server sends nothing to api.kestra.io.
     entrypoint:
       - /bin/sh
       - -c
@@ -114,6 +122,10 @@ services:
           server:
             port: ${KESTRA_SERVER_PORT:-8080}
         kestra:
+          anonymous-usage-report:
+            enabled: false
+          ui-anonymous-usage-report:
+            enabled: false
           server:
             basic-auth:
               enabled: true
